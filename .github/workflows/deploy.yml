@@ -1,0 +1,76 @@
+name: 部署到 Cloudflare Pages
+
+# 这个工作流是「push 即自动重建站点」的引擎：任何推送到 main 的提交
+# （包括「同步模型数据」机器人每 12 小时的数据提交）都会构建并发布站点。
+#
+# 启用方法（一次性，约 3 分钟）：
+#   仓库 Settings → Secrets and variables → Actions → New repository secret
+#     CLOUDFLARE_API_TOKEN  = Cloudflare API Token（创建时模板选「Cloudflare Pages — Edit」）
+#     CLOUDFLARE_ACCOUNT_ID = 账户 ID（可留空；留空时按 Token 自动探测）
+#   可选变量 Variables → PAGES_PROJECT_NAME = Pages 项目名
+#     （不填则按自定义域 aimodels.hehy.dpdns.org 自动查找项目）
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-deploy
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci --no-audit --no-fund
+
+      - name: 构建静态站点（含 prebuild 精灵图与搜索索引）
+        run: npm run build
+
+      - name: 解析 Cloudflare 账户与 Pages 项目
+        id: cf
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::error::缺少 Secret CLOUDFLARE_API_TOKEN，无法部署。请按工作流顶部注释添加后重跑。"
+            exit 1
+          fi
+          AUTH="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          ACC="${{ secrets.CLOUDFLARE_ACCOUNT_ID }}"
+          if [ -z "$ACC" ]; then
+            ACC=$(curl -sS -H "$AUTH" https://api.cloudflare.com/client/v4/accounts | jq -r '.result[0].id')
+            echo "自动探测到账户 ID: $ACC"
+          fi
+          PROJ="${{ vars.PAGES_PROJECT_NAME }}"
+          if [ -z "$PROJ" ]; then
+            PROJ=$(curl -sS -H "$AUTH"               "https://api.cloudflare.com/client/v4/accounts/$ACC/pages/projects?per_page=50"               | jq -r '.result[] | select((.domains // []) | index("aimodels.hehy.dpdns.org")) | .name' | head -1)
+            echo "自动探测到 Pages 项目: $PROJ"
+          fi
+          if [ -z "$PROJ" ] || [ "$PROJ" = "null" ]; then
+            echo "::error::未找到绑定 aimodels.hehy.dpdns.org 的 Pages 项目。请设置仓库变量 PAGES_PROJECT_NAME 为项目名后重跑。"
+            exit 1
+          fi
+          echo "account_id=$ACC" >> "$GITHUB_OUTPUT"
+          echo "project=$PROJ" >> "$GITHUB_OUTPUT"
+
+      - name: 部署到 Cloudflare Pages
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ steps.cf.outputs.account_id }}
+        run: npx --yes wrangler@latest pages deploy out --project-name="${{ steps.cf.outputs.project }}" --branch=main

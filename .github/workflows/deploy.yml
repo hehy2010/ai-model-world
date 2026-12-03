@@ -4,11 +4,17 @@ name: 部署到 Cloudflare Pages
 # （包括「同步模型数据」机器人每 12 小时的数据提交）都会构建并发布站点。
 #
 # 启用方法（一次性，约 3 分钟）：
-#   仓库 Settings → Secrets and variables → Actions → New repository secret
-#     CLOUDFLARE_API_TOKEN  = Cloudflare API Token（创建时模板选「Cloudflare Pages — Edit」）
-#     CLOUDFLARE_ACCOUNT_ID = 账户 ID（可留空；留空时按 Token 自动探测）
-#   可选变量 Variables → PAGES_PROJECT_NAME = Pages 项目名
-#     （不填则按自定义域 aimodels.hehy.dpdns.org 自动查找项目）
+#   仓库 Settings → Secrets and variables → Actions
+#     Secrets → New repository secret
+#       CLOUDFLARE_API_TOKEN  = Cloudflare API Token（创建时模板选「Cloudflare Pages — Edit」）
+#       CLOUDFLARE_ACCOUNT_ID = 账户 ID（可留空；留空时自动探测）
+#     Variables → New repository variable（可选）
+#       PAGES_PROJECT_NAME = Pages 项目名（可留空；留空时按自定义域 aimodels.hehy.dpdns.org 自动查找）
+#
+# Token 权限要求（缺一不可）：
+#   Account -> Cloudflare Pages : Edit
+#   不要设置 Client IP 过滤（GitHub Actions 出口 IP 不固定，会被拒）
+#   不要设置过短的有效期
 
 on:
   push:
@@ -35,39 +41,72 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: 安装依赖
-        run: npm ci --no-audit --no-fund
-
-      - name: 构建静态站点（含 prebuild 精灵图与搜索索引）
-        run: npm run build
-
       - name: 解析 Cloudflare 账户与 Pages 项目
         id: cf
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           set -euo pipefail
-          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
             echo "::error::缺少 Secret CLOUDFLARE_API_TOKEN，无法部署。请按工作流顶部注释添加后重跑。"
             exit 1
           fi
           AUTH="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
-          ACC="${{ secrets.CLOUDFLARE_ACCOUNT_ID }}"
-          if [ -z "$ACC" ]; then
-            ACC=$(curl -sS -H "$AUTH" https://api.cloudflare.com/client/v4/accounts | jq -r '.result[0].id')
-            echo "自动探测到账户 ID: $ACC"
-          fi
+
+          echo "== Token 自检 =="
+          curl -sS -H "$AUTH" https://api.cloudflare.com/client/v4/user/tokens/verify \
+            | jq -c '{success, errors, messages}' || true
+
+          ACC_INPUT="${{ secrets.CLOUDFLARE_ACCOUNT_ID }}"
           PROJ="${{ vars.PAGES_PROJECT_NAME }}"
-          if [ -z "$PROJ" ]; then
-            PROJ=$(curl -sS -H "$AUTH"               "https://api.cloudflare.com/client/v4/accounts/$ACC/pages/projects?per_page=50"               | jq -r '.result[] | select((.domains // []) | index("aimodels.hehy.dpdns.org")) | .name' | head -1)
-            echo "自动探测到 Pages 项目: $PROJ"
+
+          if [ -n "$ACC_INPUT" ]; then
+            CANDS="$ACC_INPUT"
+          else
+            CANDS=$(curl -sS -H "$AUTH" https://api.cloudflare.com/client/v4/accounts \
+              | jq -r '(.result // []) | .[].id') || true
           fi
-          if [ -z "$PROJ" ] || [ "$PROJ" = "null" ]; then
-            echo "::error::未找到绑定 aimodels.hehy.dpdns.org 的 Pages 项目。请设置仓库变量 PAGES_PROJECT_NAME 为项目名后重跑。"
+          if [ -z "$CANDS" ]; then
+            echo "::error::无法列出 Cloudflare 账户。请确认 Token 含 Account:Read，或直接设置 Secret CLOUDFLARE_ACCOUNT_ID。"
             exit 1
           fi
+          echo "候选账户:"; printf '%s\n' $CANDS | sed 's/^/  - /'
+
+          ACC=""
+          for A in $CANDS; do
+            echo "== 账户 $A 的 Pages 项目 =="
+            curl -sS -H "$AUTH" -o "/tmp/cf_pages_$A.json" -w "HTTP %{http_code}\n" \
+              "https://api.cloudflare.com/client/v4/accounts/$A/pages/projects?per_page=50" || true
+            if jq -e '.success == true' "/tmp/cf_pages_$A.json" >/dev/null 2>&1; then
+              jq -r '(.result // []) | .[] | "  - \(.name)  domains=\((.domains // []) | join(","))"' "/tmp/cf_pages_$A.json" || true
+              if [ -z "$PROJ" ]; then
+                P=$(jq -r '(.result // [])[] | select((.domains // []) | index("aimodels.hehy.dpdns.org")) | .name' "/tmp/cf_pages_$A.json" | head -1) || true
+                if [ -n "${P:-}" ]; then PROJ="$P"; fi
+              fi
+              if [ -n "$PROJ" ] && jq -e --arg p "$PROJ" '(.result // []) | map(.name) | index($p) != null' "/tmp/cf_pages_$A.json" >/dev/null 2>&1; then
+                ACC="$A"
+                break
+              fi
+              if [ -z "$ACC" ]; then ACC="$A"; fi
+            else
+              echo "  (API 错误) $(jq -c '{success, errors, messages}' "/tmp/cf_pages_$A.json" 2>/dev/null || head -c 500 "/tmp/cf_pages_$A.json")"
+              if [ -z "$ACC" ]; then ACC="$A"; fi
+            fi
+          done
+
+          if [ -z "$PROJ" ]; then
+            echo "::error::未找到 Pages 项目。处理办法（按命中情况选一种）：① 若上方列表中有项目 -> 新建仓库变量 PAGES_PROJECT_NAME 填该项目名后重跑；② 若出现 Authentication error / 权限错误 -> 编辑 API Token，权限加上 Account -> Cloudflare Pages: Edit（去掉 IP 限制），更新 Secret 后重跑；③ 若列表为空 -> 该账户还没有 Pages 项目，站点可能部署在其他平台，把本步骤输出发我，我来适配部署方式。"
+            exit 1
+          fi
+          echo "使用账户: $ACC / 项目: $PROJ"
           echo "account_id=$ACC" >> "$GITHUB_OUTPUT"
           echo "project=$PROJ" >> "$GITHUB_OUTPUT"
+
+      - name: 安装依赖
+        run: npm ci --no-audit --no-fund
+
+      - name: 构建静态站点（含 prebuild 精灵图与搜索索引）
+        run: npm run build
 
       - name: 部署到 Cloudflare Pages
         env:

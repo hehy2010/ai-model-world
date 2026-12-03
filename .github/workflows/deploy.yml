@@ -6,7 +6,13 @@ name: 部署到 Cloudflare Pages
 # 启用方法（一次性，约 3 分钟）：
 #   仓库 Settings → Secrets and variables → Actions
 #     Secrets → New repository secret
-#       CLOUDFLARE_API_TOKEN  = Cloudflare API Token（创建时模板选「Cloudflare Pages — Edit」）
+#       CLOUDFLARE_API_TOKEN  = Cloudflare API Token
+#         创建方式：dash.cloudflare.com → My Profile → API Tokens → Create Token
+#         → 选「Custom token」（官方模板列表中【没有】Pages 专用模板，
+#           「Edit Cloudflare Workers」模板也不含 Pages 权限，需手动加）
+#         → Permissions 添加一行：Account | 你的账户 | Cloudflare Pages | Edit
+#         → Account Resources: Include | 你的账户
+#         → Client IP Address Filtering: 留空（CI 出口 IP 不固定）
 #       CLOUDFLARE_ACCOUNT_ID = 账户 ID（可留空；留空时自动探测）
 #     Variables → New repository variable（可选）
 #       PAGES_PROJECT_NAME = Pages 项目名（可留空；留空时按自定义域 aimodels.hehy.dpdns.org 自动查找）

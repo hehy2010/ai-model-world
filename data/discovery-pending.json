@@ -1,6 +1,6 @@
 {
   "_note": "只有单一上游源收录、尚未达到多源佐证门槛的模型。等到第二个独立源也收录它，下一次同步就会自动晋升进 data/models.json。例外：厂商已在 src/data/vendor-registry.ts 登记的，openrouter 或 vercel-gateway 单源即晋升，不会出现在这里。",
-  "generatedAt": "2026-11-26T13:41:58.779Z",
+  "generatedAt": "2026-12-03T01:54:49.156Z",
   "pending": [
     {
       "id": "aion-labs/aion-3.5",
@@ -111,19 +111,7 @@
       ]
     },
     {
-      "id": "google/gemini-2.5-flash-batch",
-      "sources": [
-        "vercel-gateway"
-      ]
-    },
-    {
       "id": "google/gemini-2.5-flash-lite-batch",
-      "sources": [
-        "vercel-gateway"
-      ]
-    },
-    {
-      "id": "google/gemini-2.5-pro-batch",
       "sources": [
         "vercel-gateway"
       ]
@@ -178,36 +166,6 @@
     },
     {
       "id": "kt/midm-k-3.0-pro",
-      "sources": [
-        "openrouter"
-      ]
-    },
-    {
-      "id": "moondream/moondream3-preview",
-      "sources": [
-        "openrouter"
-      ]
-    },
-    {
-      "id": "moondream/moondream3.1-9b-a2b",
-      "sources": [
-        "openrouter"
-      ]
-    },
-    {
-      "id": "nex-agi/nex-n2.5-mini",
-      "sources": [
-        "openrouter"
-      ]
-    },
-    {
-      "id": "nex-agi/nex-n2.5-pro",
-      "sources": [
-        "openrouter"
-      ]
-    },
-    {
-      "id": "nex-agi/nex-n2.6",
       "sources": [
         "openrouter"
       ]
@@ -495,13 +453,19 @@
       ]
     },
     {
-      "id": "radixark/daisyrose-27b",
+      "id": "recursive/flint-v1.0",
       "sources": [
-        "openrouter"
+        "vercel-gateway"
       ]
     },
     {
-      "id": "recursive/flint-v1.0",
+      "id": "recursive/flint-v1.1",
+      "sources": [
+        "vercel-gateway"
+      ]
+    },
+    {
+      "id": "reflection/beam-contributor",
       "sources": [
         "vercel-gateway"
       ]
@@ -519,7 +483,19 @@
       ]
     },
     {
+      "id": "scaledown/toolcall",
+      "sources": [
+        "vercel-gateway"
+      ]
+    },
+    {
       "id": "stealth/glyph-cluster",
+      "sources": [
+        "vercel-gateway"
+      ]
+    },
+    {
+      "id": "subquadratic/subq-savant-1.4",
       "sources": [
         "vercel-gateway"
       ]

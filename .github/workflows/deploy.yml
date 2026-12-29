@@ -25,6 +25,12 @@ name: 部署到 Cloudflare Pages
 on:
   push:
     branches: [main]
+  # 「同步模型数据」工作流用默认 GITHUB_TOKEN 提交，GitHub 反递归规则下
+  # 这种 push 不会触发本工作流（12-15~12-18 的数据提交就因此没部署）。
+  # workflow_run 兜底：同步一完成（成功）就自动重建站点。
+  workflow_run:
+    workflows: ["同步模型数据"]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -36,10 +42,13 @@ concurrency:
 
 jobs:
   deploy:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
+        with:
+          ref: main
 
       - name: 安装 Node.js 22
         uses: actions/setup-node@v4

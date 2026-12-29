@@ -1,0 +1,61 @@
+name: 修复自定义域 DNS（一次性）
+
+# 用途：借用仓库里已配置的 CLOUDFLARE_API_TOKEN，直接调用 Cloudflare API
+# 把 ai-models.hehy.dpdns.org 重新挂到 Pages 项目 ai-model-world 上（自动补建 CNAME）。
+# 仅在 Actions 页面手动触发；验证完成后本文件可删除。
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 诊断并修复 ai-models.hehy.dpdns.org
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACC: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PROJECT: ${{ vars.PAGES_PROJECT_NAME }}
+        run: |
+          set -uo pipefail
+          AUTH="Authorization: Bearer $CF_TOKEN"
+          ACC="${CF_ACC:-387ac30b22f4252c85e51484d780d373}"
+          PROJ="${PROJECT:-ai-model-world}"
+          API="https://api.cloudflare.com/client/v4"
+
+          echo "== 0) Token 校验 =="
+          curl -sS -H "$AUTH" "$API/user/tokens/verify" | jq -c '{success, errors, status: .result.status}'
+
+          echo "== 1) 当前 Pages 项目绑定的自定义域 =="
+          curl -sS -H "$AUTH" "$API/accounts/$ACC/pages/projects/$PROJ/domains" \
+            | jq -c '{success, errors, domains: [.result[]? | {name, status, certificate_status, verification_data}]}'
+
+          echo "== 2) 尝试添加 ai-models.hehy.dpdns.org =="
+          RESP=$(curl -sS -X POST -H "$AUTH" -H "Content-Type: application/json" \
+            -d '{"name":"ai-models.hehy.dpdns.org"}' \
+            "$API/accounts/$ACC/pages/projects/$PROJ/domains")
+          echo "$RESP" | jq -c '{success, errors, result: (.result | {name, status, certificate_status})}' 2>/dev/null || echo "$RESP"
+
+          echo "== 3) 添加后再列一次自定义域 =="
+          curl -sS -H "$AUTH" "$API/accounts/$ACC/pages/projects/$PROJ/domains" \
+            | jq -c '{success, domains: [.result[]? | {name, status, certificate_status}]}'
+
+          echo "== 4) 查 zone（判断 Token 是否带 Zone:Read 权限）=="
+          ZRESP=$(curl -sS -H "$AUTH" "$API/zones?name=hehy.dpdns.org")
+          echo "$ZRESP" | jq -c '{success, errors, zones: [.result[]? | {id, name, status}]}'
+          ZONE=$(echo "$ZRESP" | jq -r '.result[0].id // empty' 2>/dev/null)
+          if [ -n "${ZONE:-}" ]; then
+            echo "== 5) 列出 hehy.dpdns.org 现有 DNS 记录（A/CNAME）=="
+            curl -sS -H "$AUTH" "$API/zones/$ZONE/dns_records?per_page=100" \
+              | jq -c '{success, errors, records: [.result[]? | select(.type=="A" or .type=="CNAME") | {name, type, content, proxied}]}'
+            echo "== 6) 尝试直接创建/修复 ai-models 的 CNAME -> ai-model-world.pages.dev =="
+            curl -sS -X POST -H "$AUTH" -H "Content-Type: application/json" \
+              -d '{"type":"CNAME","name":"ai-models","content":"ai-model-world.pages.dev","proxied":true,"ttl":1}' \
+              "$API/zones/$ZONE/dns_records" \
+              | jq -c '{success, errors, result: (.result | {name, type, content, proxied})}' 2>/dev/null
+          else
+            echo "Token 无 Zone:Read 权限（或 zone 不在该账户下），跳过 DNS 记录直查/直改；以第 2 步 Pages custom domain 自动建记录为准。"
+          fi
